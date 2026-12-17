@@ -678,9 +678,10 @@ public class OnlineActivationSubmitterImplTest {
 		LiferayEnvironmentCondition... liferayEnvironmentConditions) {
 
 		return new LiferayEnvironment(
-			activatedDate, null, null, null, lastActivationWorkflowName, null,
-			Arrays.asList(liferayEnvironmentConditions), null,
-			RandomTestUtil.randomString(), _NAMESPACE, false, null, null);
+			activatedDate, null, null, null, null, lastActivationWorkflowName,
+			null, Arrays.asList(liferayEnvironmentConditions), null,
+			RandomTestUtil.randomString(), _NAMESPACE, false, null, null, null,
+			null);
 	}
 
 	private Lock _createLock(Date createDate, String owner) {

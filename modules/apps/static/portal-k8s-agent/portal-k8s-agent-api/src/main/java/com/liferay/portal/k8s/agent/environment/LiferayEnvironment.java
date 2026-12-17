@@ -16,14 +16,16 @@ import java.util.Objects;
 public class LiferayEnvironment {
 
 	public LiferayEnvironment(
-		Date activatedDate, Integer effectiveReplicas, String environmentId,
-		String environmentName, String lastActivationWorkflowName,
-		Date lastVerifiedDate,
+		Date activatedDate, Integer contractVersion, Integer effectiveReplicas,
+		String environmentId, String environmentName,
+		String lastActivationWorkflowName, Date lastVerifiedDate,
 		List<LiferayEnvironmentCondition> liferayEnvironmentConditions,
 		Integer maxClusterNodes, String name, String namespace, boolean offline,
-		String phase, Date validUntilDate) {
+		String offlineRequest, Date offlineRequestExpiresDate, String phase,
+		Date validUntilDate) {
 
 		_activatedDate = activatedDate;
+		_contractVersion = contractVersion;
 		_effectiveReplicas = effectiveReplicas;
 		_environmentId = environmentId;
 		_environmentName = environmentName;
@@ -35,12 +37,18 @@ public class LiferayEnvironment {
 		_name = name;
 		_namespace = namespace;
 		_offline = offline;
+		_offlineRequest = offlineRequest;
+		_offlineRequestExpiresDate = offlineRequestExpiresDate;
 		_phase = phase;
 		_validUntilDate = validUntilDate;
 	}
 
 	public Date getActivatedDate() {
 		return _activatedDate;
+	}
+
+	public Integer getContractVersion() {
+		return _contractVersion;
 	}
 
 	public Integer getEffectiveReplicas() {
@@ -93,6 +101,14 @@ public class LiferayEnvironment {
 		return _namespace;
 	}
 
+	public String getOfflineRequest() {
+		return _offlineRequest;
+	}
+
+	public Date getOfflineRequestExpiresDate() {
+		return _offlineRequestExpiresDate;
+	}
+
 	public String getPhase() {
 		return _phase;
 	}
@@ -106,6 +122,7 @@ public class LiferayEnvironment {
 	}
 
 	private final Date _activatedDate;
+	private final Integer _contractVersion;
 	private final Integer _effectiveReplicas;
 	private final String _environmentId;
 	private final String _environmentName;
@@ -117,6 +134,8 @@ public class LiferayEnvironment {
 	private final String _name;
 	private final String _namespace;
 	private final boolean _offline;
+	private final String _offlineRequest;
+	private final Date _offlineRequestExpiresDate;
 	private final String _phase;
 	private final Date _validUntilDate;
 

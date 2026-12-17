@@ -200,6 +200,7 @@ public class LiferayEnvironmentProviderImpl
 
 		return new LiferayEnvironment(
 			_toDate(status.get("activatedAt")),
+			_getInteger("contractVersion", status),
 			_getInteger("effectiveReplicas", status),
 			_getString("environmentId", status),
 			_getString("environmentName", spec),
@@ -209,6 +210,8 @@ public class LiferayEnvironmentProviderImpl
 			_getInteger("maxClusterNodes", license), objectMeta.getName(),
 			objectMeta.getNamespace(),
 			GetterUtil.getBoolean(spec.get("offline")),
+			_getString("offlineRequest", status),
+			_toDate(status.get("offlineRequestExpiresAt")),
 			_getString("phase", status), _toDate(license.get("validUntil")));
 	}
 
