@@ -16,27 +16,20 @@ import com.liferay.portal.k8s.agent.environment.OnlineActivationOutcomeStatus;
 import com.liferay.portal.k8s.agent.environment.OnlineActivationSubmission;
 import com.liferay.portal.k8s.agent.environment.OnlineActivationSubmissionStatus;
 import com.liferay.portal.k8s.agent.environment.OnlineActivationSubmitter;
-import com.liferay.portal.k8s.agent.internal.constants.ResourceDefinitionContextConstants;
-import com.liferay.portal.kernel.lock.Lock;
 import com.liferay.portal.kernel.lock.LockManager;
 import com.liferay.portal.kernel.log.Log;
 import com.liferay.portal.kernel.log.LogFactoryUtil;
 import com.liferay.portal.kernel.util.GetterUtil;
-import com.liferay.portal.kernel.util.HashMapBuilder;
 import com.liferay.portal.kernel.util.StringUtil;
-import com.liferay.portal.kernel.util.Time;
 import com.liferay.portal.kernel.util.Validator;
 import com.liferay.portal.kernel.uuid.PortalUUIDUtil;
 
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
-import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -93,7 +86,13 @@ public class OnlineActivationSubmitterImpl
 			}
 		}
 
-		Map<?, ?> workflowStatus = _getWorkflowStatus(workflowName);
+		Map<?, ?> workflowStatus = ActivationWorkflowUtil.getWorkflowStatus(
+			_kubernetesClientProvider, workflowName);
+
+		if (workflowStatus == null) {
+			return new OnlineActivationOutcome(
+				null, OnlineActivationOutcomeStatus.PENDING, null);
+		}
 
 		Object phase = workflowStatus.get("phase");
 
@@ -135,7 +134,9 @@ public class OnlineActivationSubmitterImpl
 		String owner = PortalUUIDUtil.generate();
 
 		try {
-			_lock(namespace, owner);
+			ActivationWorkflowUtil.lock(
+				OnlineActivationSubmitter.class.getName(), _lockManager,
+				namespace, owner);
 
 			return _submit(activationCode.trim(), namespace);
 		}
@@ -185,97 +186,6 @@ public class OnlineActivationSubmitterImpl
 		_kubernetesClientProvider.close();
 	}
 
-	private Map<?, ?> _getMap(String key, Map<?, ?> map) {
-		Object value = map.get(key);
-
-		if (value instanceof Map) {
-			return (Map<?, ?>)value;
-		}
-
-		return Collections.emptyMap();
-	}
-
-	private Map<String, Object> _getParameter(String name, String value) {
-		return HashMapBuilder.<String, Object>put(
-			"name", name
-		).put(
-			"value", value
-		).build();
-	}
-
-	private Map<String, Object> _getSpec(
-		String activationCode, String liferayEnvironmentName,
-		String workflowTemplateName) {
-
-		return HashMapBuilder.<String, Object>put(
-			"arguments",
-			Collections.singletonMap(
-				"parameters",
-				Arrays.asList(
-					_getParameter("activation-code", activationCode),
-					_getParameter(
-						"liferay-environment-name", liferayEnvironmentName)))
-		).put(
-			"workflowTemplateRef",
-			Collections.singletonMap("name", workflowTemplateName)
-		).build();
-	}
-
-	private Map<?, ?> _getWorkflowStatus(String workflowName) {
-		if (Validator.isNull(workflowName)) {
-			return Collections.emptyMap();
-		}
-
-		try {
-			KubernetesClient kubernetesClient =
-				_kubernetesClientProvider.getKubernetesClient();
-
-			if (kubernetesClient == null) {
-				return Collections.emptyMap();
-			}
-
-			GenericKubernetesResource genericKubernetesResource =
-				kubernetesClient.genericKubernetesResources(
-					ResourceDefinitionContextConstants.WORKFLOW
-				).inNamespace(
-					_kubernetesClientProvider.getNamespace()
-				).withName(
-					workflowName
-				).get();
-
-			if (genericKubernetesResource == null) {
-				return Collections.emptyMap();
-			}
-
-			return _getMap(
-				"status", genericKubernetesResource.getAdditionalProperties());
-		}
-		catch (Exception exception) {
-			if (_log.isDebugEnabled()) {
-				_log.debug(
-					"Unable to get workflow \"" + workflowName + "\"",
-					exception);
-			}
-
-			return Collections.emptyMap();
-		}
-	}
-
-	private String _getWorkflowTemplateName(ObjectMeta objectMeta) {
-		Map<String, String> annotations = objectMeta.getAnnotations();
-
-		if (annotations != null) {
-			String workflowTemplateName = annotations.get(
-				"licensing.liferay.com/online-activation-workflow-template");
-
-			if (Validator.isNotNull(workflowTemplateName)) {
-				return workflowTemplateName;
-			}
-		}
-
-		return "online-activation-workflow-template";
-	}
-
 	private boolean _isRejected(Map<?, ?> status, String workflowName) {
 		if (!Objects.equals(
 				status.get("lastActivationWorkflowName"), workflowName)) {
@@ -305,36 +215,6 @@ public class OnlineActivationSubmitterImpl
 		return false;
 	}
 
-	private void _lock(String namespace, String owner)
-		throws InterruptedException {
-
-		String expectedOwner = null;
-
-		while (true) {
-			Lock lock = _lockManager.lock(
-				OnlineActivationSubmitter.class.getName(), namespace,
-				expectedOwner, owner);
-
-			if (owner.equals(lock.getOwner())) {
-				return;
-			}
-
-			Date createDate = lock.getCreateDate();
-
-			if ((System.currentTimeMillis() - createDate.getTime()) >
-					Time.MINUTE) {
-
-				expectedOwner = lock.getOwner();
-
-				continue;
-			}
-
-			expectedOwner = null;
-
-			Thread.sleep(Time.SECOND / 4);
-		}
-	}
-
 	private OnlineActivationSubmission _submit(
 		String activationCode, String namespace) {
 
@@ -346,130 +226,72 @@ public class OnlineActivationSubmitterImpl
 				OnlineActivationSubmissionStatus.OPERATOR_UNAVAILABLE, null);
 		}
 
-		GenericKubernetesResourceList liferayEnvironmentList =
-			kubernetesClient.genericKubernetesResources(
-				ResourceDefinitionContextConstants.LIFERAY_ENVIRONMENT
-			).inNamespace(
-				namespace
-			).list();
+		GenericKubernetesResource genericKubernetesResource =
+			ActivationWorkflowUtil.
+				getLiferayEnvironmentGenericKubernetesResource(
+					kubernetesClient, namespace);
 
-		List<GenericKubernetesResource> liferayEnvironments =
-			liferayEnvironmentList.getItems();
-
-		if (liferayEnvironments.isEmpty()) {
+		if (genericKubernetesResource == null) {
 			return new OnlineActivationSubmission(
 				OnlineActivationSubmissionStatus.OPERATOR_UNAVAILABLE, null);
 		}
 
-		GenericKubernetesResource liferayEnvironmentGenericKubernetesResource =
-			liferayEnvironments.get(0);
-
 		Map<String, Object> additionalProperties =
-			liferayEnvironmentGenericKubernetesResource.
-				getAdditionalProperties();
+			genericKubernetesResource.getAdditionalProperties();
 
-		Map<?, ?> status = _getMap("status", additionalProperties);
+		Map<?, ?> status = ActivationWorkflowUtil.getMap(
+			"status", additionalProperties);
 
 		if (status.get("activatedAt") != null) {
 			return new OnlineActivationSubmission(
 				OnlineActivationSubmissionStatus.ALREADY_ACTIVATED, null);
 		}
 
-		Map<?, ?> spec = _getMap("spec", additionalProperties);
+		Map<?, ?> spec = ActivationWorkflowUtil.getMap(
+			"spec", additionalProperties);
 
 		if (GetterUtil.getBoolean(spec.get("offline"))) {
 			return new OnlineActivationSubmission(
 				OnlineActivationSubmissionStatus.OFFLINE_ENVIRONMENT, null);
 		}
 
-		ObjectMeta liferayEnvironmentObjectMeta =
-			liferayEnvironmentGenericKubernetesResource.getMetadata();
+		ObjectMeta objectMeta = genericKubernetesResource.getMetadata();
 
-		String workflowTemplateName = _getWorkflowTemplateName(
-			liferayEnvironmentObjectMeta);
+		String workflowTemplateName =
+			ActivationWorkflowUtil.getWorkflowTemplateName(
+				"licensing.liferay.com/online-activation-workflow-template",
+				"online-activation-workflow-template", objectMeta);
 
-		GenericKubernetesResource workflowTemplateGenericKubernetesResource =
-			kubernetesClient.genericKubernetesResources(
-				ResourceDefinitionContextConstants.WORKFLOW_TEMPLATE
-			).inNamespace(
-				namespace
-			).withName(
-				workflowTemplateName
-			).get();
+		if (!ActivationWorkflowUtil.hasWorkflowTemplate(
+				kubernetesClient, namespace, workflowTemplateName)) {
 
-		if (workflowTemplateGenericKubernetesResource == null) {
 			return new OnlineActivationSubmission(
 				OnlineActivationSubmissionStatus.WORKFLOW_TEMPLATE_MISSING,
 				null);
 		}
 
-		GenericKubernetesResourceList workflowList =
-			kubernetesClient.genericKubernetesResources(
-				ResourceDefinitionContextConstants.WORKFLOW
-			).inNamespace(
-				namespace
-			).withoutLabel(
-				"workflows.argoproj.io/completed", "true"
-			).list();
+		String unfinishedWorkflowName =
+			ActivationWorkflowUtil.getUnfinishedWorkflowName(
+				kubernetesClient, namespace,
+				workflowName -> !_isRejected(status, workflowName),
+				workflowTemplateName);
 
-		for (GenericKubernetesResource workflowGenericKubernetesResource :
-				workflowList.getItems()) {
-
-			Map<?, ?> workflowSpec = _getMap(
-				"spec",
-				workflowGenericKubernetesResource.getAdditionalProperties());
-
-			Map<?, ?> workflowTemplateRef = _getMap(
-				"workflowTemplateRef", workflowSpec);
-
-			if (!Objects.equals(
-					workflowTemplateRef.get("name"), workflowTemplateName)) {
-
-				continue;
-			}
-
-			ObjectMeta workflowObjectMeta =
-				workflowGenericKubernetesResource.getMetadata();
-
-			if (!_isRejected(status, workflowObjectMeta.getName())) {
-				return new OnlineActivationSubmission(
-					OnlineActivationSubmissionStatus.IN_PROGRESS,
-					workflowObjectMeta.getName());
-			}
+		if (unfinishedWorkflowName != null) {
+			return new OnlineActivationSubmission(
+				OnlineActivationSubmissionStatus.IN_PROGRESS,
+				unfinishedWorkflowName);
 		}
-
-		GenericKubernetesResource workflowGenericKubernetesResource =
-			new GenericKubernetesResource();
-
-		workflowGenericKubernetesResource.setAdditionalProperty(
-			"spec",
-			_getSpec(
-				activationCode, liferayEnvironmentObjectMeta.getName(),
-				workflowTemplateName));
-		workflowGenericKubernetesResource.setApiVersion("argoproj.io/v1alpha1");
-		workflowGenericKubernetesResource.setKind("Workflow");
-
-		ObjectMeta workflowObjectMeta = new ObjectMeta();
-
-		workflowObjectMeta.setGenerateName(workflowTemplateName + "-");
-		workflowObjectMeta.setNamespace(namespace);
-
-		workflowGenericKubernetesResource.setMetadata(workflowObjectMeta);
-
-		workflowGenericKubernetesResource =
-			kubernetesClient.genericKubernetesResources(
-				ResourceDefinitionContextConstants.WORKFLOW
-			).inNamespace(
-				namespace
-			).create(
-				workflowGenericKubernetesResource
-			);
-
-		workflowObjectMeta = workflowGenericKubernetesResource.getMetadata();
 
 		return new OnlineActivationSubmission(
 			OnlineActivationSubmissionStatus.SUBMITTED,
-			workflowObjectMeta.getName());
+			ActivationWorkflowUtil.createWorkflow(
+				kubernetesClient, namespace,
+				Arrays.asList(
+					ActivationWorkflowUtil.getParameter(
+						"activation-code", activationCode),
+					ActivationWorkflowUtil.getParameter(
+						"liferay-environment-name", objectMeta.getName())),
+				workflowTemplateName));
 	}
 
 	private OnlineActivationOutcome _toOnlineActivationOutcome(
